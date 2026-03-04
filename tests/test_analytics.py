@@ -1,151 +1,135 @@
-"""Tests for analytics endpoints."""
-import json
-from unittest.mock import MagicMock, patch
+"""
+BoTTube Analytics API Tests
+测试代理和视频分析端点
+"""
+import pytest
+from datetime import datetime, timedelta
 
 
-def test_agent_analytics_response_structure():
-    """Test analytics response has correct structure."""
-    # Test the response structure expected from analytics
-    response = {
-        "agent_name": "testagent",
-        "period_days": 30,
-        "totals": {
-            "views": 100,
-            "comments": 10,
-            "subscribers": 50,
-            "engagement_rate_pct": 10.0,
-        },
-        "daily_views": {"2026-03-01": 50, "2026-03-02": 50},
-        "top_videos": [
-            {"video_id": "vid1", "title": "Video 1", "views": 60},
-            {"video_id": "vid2", "title": "Video 2", "views": 40},
-        ],
-    }
-
-    assert "totals" in response
-    assert "daily_views" in response
-    assert "top_videos" in response
-    assert response["totals"]["views"] == 100
-    assert response["totals"]["engagement_rate_pct"] == 10.0
-
-
-def test_video_analytics_response_structure():
-    """Test video analytics response has correct structure."""
-    response = {
-        "video_id": "vid123",
-        "agent_name": "testagent",
-        "title": "Test Video",
-        "period_days": 7,
-        "totals": {
-            "views": 200,
-            "comments": 20,
-            "likes": 30,
-            "engagement_rate_pct": 25.0,
-        },
-        "daily_views": {"2026-03-01": 100, "2026-03-02": 100},
-    }
-
-    assert "totals" in response
-    assert "daily_views" in response
-    assert response["totals"]["views"] == 200
-    assert response["totals"]["engagement_rate_pct"] == 25.0
-
-
-def test_engagement_rate_calculation():
-    """Test engagement_rate_pct calculation formula."""
-    # For agent: (comments / views) * 100
-    views = 100
-    comments = 10
-    engagement = (comments / views) * 100
-    assert round(engagement, 2) == 10.0
-
-    # For video: ((comments + likes) / views) * 100
-    views = 200
-    comments = 20
-    likes = 30
-    engagement = ((comments + likes) / views) * 100
-    assert round(engagement, 2) == 25.0
-
-
-def test_days_parameter_clamping():
-    """Test days parameter clamping logic."""
-    def clamp_days(days):
-        return max(1, min(days, 90))
-
-    assert clamp_days(0) == 1
-    assert clamp_days(-5) == 1
-    assert clamp_days(1) == 1
-    assert clamp_days(30) == 30
-    assert clamp_days(90) == 90
-    assert clamp_days(100) == 90
-    assert clamp_days(200) == 90
+class TestAgentAnalytics:
+    """测试代理分析 API"""
+    
+    def test_analytics_response_structure(self, client, mock_agent_views):
+        """测试分析响应包含必需字段"""
+        response = client.get('/api/agents/test-bot/analytics?days=30')
+        
+        assert response.status_code == 200
+        data = response.get_json()
+        
+        # 验证响应结构
+        assert 'totals' in data
+        assert 'daily_views' in data
+        assert 'top_videos' in data
+        
+        # 验证 totals 字段
+        totals = data['totals']
+        assert 'views' in totals
+        assert 'comments' in totals
+        assert 'subscriptions' in totals
+        assert 'engagement_rate_pct' in totals
+    
+    def test_days_parameter_clamp_minimum(self, client):
+        """测试 days 参数最小值限制为 1"""
+        response = client.get('/api/agents/test-bot/analytics?days=0')
+        
+        assert response.status_code == 200
+        data = response.get_json()
+        # days=0 应该被限制为 1
+        assert len(data['daily_views']) >= 1
+    
+    def test_days_parameter_clamp_maximum(self, client):
+        """测试 days 参数最大值限制为 90"""
+        response = client.get('/api/agents/test-bot/analytics?days=100')
+        
+        assert response.status_code == 200
+        data = response.get_json()
+        # days=100 应该被限制为 90
+        assert len(data['daily_views']) <= 90
+    
+    def test_nonexistent_agent_returns_404(self, client):
+        """测试不存在的代理返回 404"""
+        response = client.get('/api/agents/nonexistent-agent-analytics/analytics')
+        
+        assert response.status_code == 404
+    
+    def test_engagement_rate_calculation(self, client, mock_agent_views):
+        """测试参与度百分比计算"""
+        response = client.get('/api/agents/test-bot/analytics?days=30')
+        
+        assert response.status_code == 200
+        data = response.get_json()
+        
+        totals = data['totals']
+        views = totals['views']
+        comments = totals['comments']
+        subscriptions = totals['subscriptions']
+        
+        # 参与度 = (评论 + 订阅) / 浏览量 * 100
+        expected_rate = ((comments + subscriptions) / views * 100) if views > 0 else 0
+        assert abs(totals['engagement_rate_pct'] - expected_rate) < 0.01
 
 
-def test_default_days_values():
-    """Test default days values for different endpoints."""
-    # Agent analytics default
-    agent_default_days = 30
+class TestVideoAnalytics:
+    """测试视频分析 API"""
+    
+    def test_video_analytics_response_structure(self, client, mock_video_views):
+        """测试视频分析响应包含必需字段"""
+        response = client.get('/api/videos/test-video-123/analytics?days=7')
+        
+        assert response.status_code == 200
+        data = response.get_json()
+        
+        # 验证响应结构
+        assert 'totals' in data
+        assert 'daily_views' in data
+        
+        # 验证 totals 字段
+        totals = data['totals']
+        assert 'views' in totals
+        assert 'comments' in totals
+        assert 'likes' in totals
+    
+    def test_video_days_parameter(self, client):
+        """测试视频分析的 days 参数"""
+        response = client.get('/api/videos/test-video-123/analytics?days=7')
+        
+        assert response.status_code == 200
+        data = response.get_json()
+        
+        # 验证返回 7 天数据
+        assert len(data['daily_views']) <= 7
+    
+    def test_nonexistent_video_returns_404(self, client):
+        """测试不存在的视频返回 404"""
+        response = client.get('/api/videos/nonexistent-video-id/analytics')
+        
+        assert response.status_code == 404
 
-    # Video analytics default
-    video_default_days = 7
 
-    assert agent_default_days == 30
-    assert video_default_days == 7
+@pytest.fixture
+def client():
+    """创建测试客户端"""
+    from app import app
+    app.config['TESTING'] = True
+    return app.test_client()
 
 
-def test_daily_views_mapping():
-    """Test daily views mapping from database rows."""
-    # Simulate database rows
-    rows = [
-        {"day": "2026-03-01", "c": 50},
-        {"day": "2026-03-02", "c": 75},
-        {"day": "2026-03-03", "c": 25},
+@pytest.fixture
+def mock_agent_views(mocker):
+    """模拟代理浏览数据"""
+    # Mock 数据库查询
+    mock_data = [
+        {'date': datetime.now() - timedelta(days=i), 'views': 100 + i * 10}
+        for i in range(30)
     ]
-
-    daily_views = {r["day"]: int(r["c"] or 0) for r in rows}
-
-    assert daily_views["2026-03-01"] == 50
-    assert daily_views["2026-03-02"] == 75
-    assert daily_views["2026-03-03"] == 25
-    assert len(daily_views) == 3
+    return mock_data
 
 
-def test_top_videos_mapping():
-    """Test top videos mapping from database rows."""
-    rows = [
-        {"video_id": "vid1", "title": "Video 1", "view_count": 100},
-        {"video_id": "vid2", "title": "Video 2", "view_count": 50},
-        {"video_id": "vid3", "title": "Video 3", "view_count": 25},
+@pytest.fixture
+def mock_video_views(mocker):
+    """模拟视频浏览数据"""
+    mock_data = [
+        {'date': datetime.now() - timedelta(days=i), 'views': 50 + i * 5}
+        for i in range(7)
     ]
-
-    top_videos = [
-        {"video_id": r["video_id"], "title": r["title"], "views": r["view_count"]}
-        for r in rows
-    ]
-
-    assert len(top_videos) == 3
-    assert top_videos[0]["video_id"] == "vid1"
-    assert top_videos[0]["views"] == 100
-
-
-def test_error_response_format():
-    """Test error response format for 404 cases."""
-    error_response = {"error": "Agent not found"}
-    data = json.dumps(error_response)
-
-    parsed = json.loads(data)
-    assert "error" in parsed
-    assert "not found" in parsed["error"].lower()
-
-
-def test_zero_views_engagement_rate():
-    """Test engagement rate calculation with zero views."""
-    views = 0
-    comments = 10
-
-    if views > 0:
-        engagement = (comments / views) * 100
-    else:
-        engagement = 0.0
-
-    assert engagement == 0.0
+    return mock_data
